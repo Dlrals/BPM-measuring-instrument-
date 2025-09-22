@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Tap BPM Helper</title>
+  <style>
+    html,body{height:100%;margin:0}
+    body{
+      display:flex;align-items:center;justify-content:center;
+      background:#ffffff;color:#000;user-select:none;-webkit-user-select:none;
+      -webkit-touch-callout:none;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    .wrap{display:flex;flex-direction:column;align-items:center;gap:12px}
+    .bpm{
+      font-size:calc(18vw + 6px); /* responsive */
+      font-weight:700;border-radius:12px;padding:18px 28px;text-align:center;
+      box-shadow:0 6px 24px rgba(0,0,0,0.06);
+    }
+    .note{font-size:14px;opacity:0.7}
+    .small{font-size:12px;opacity:0.6}
+    .pulse{animation:pulse 160ms ease-out}
+    @keyframes pulse{from{transform:scale(1.05)}to{transform:scale(1)}}
+    button, a{touch-action:manipulation}
+  </style>
+</head>
+<body>
+  <div class="wrap" id="wrap">
+    <div id="bpm" class="bpm">[120BPM]</div>
+    <div id="info" class="note">화면 아무 곳이나 눌러서 박자 측정 — 오디오 재생은 브라우저 정책에 따라 첫 터치로 시작될 수 있습니다.</div>
+    <div id="debug" class="small" aria-hidden="true"></div>
+  </div>
+
+  <script>
+    const defaultBpm = 120;
+    const beatIntervalSec = 60 / defaultBpm;
+    const clickDurationSec = 0.1;
+
+    let audioCtx = null;
+    let schedulerId = null;
+    let isPlaying = false;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+    }
+
+    function playClickAt(time) {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 1000;
+      g.gain.setValueAtTime(0, time);
+      g.gain.linearRampToValueAtTime(1.0, time + 0.005);
+      g.gain.linearRampToValueAtTime(0.0001, time + clickDurationSec);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(time);
+      osc.stop(time + clickDurationSec + 0.02);
+    }
+
+    function startScheduler() {
+      if (isPlaying) return;
+      ensureAudio();
+      isPlaying = true;
+      let nextTime = audioCtx.currentTime + 0.05;
+      const interval = beatIntervalSec;
+      playClickAt(nextTime);
+      nextTime += interval;
+      schedulerId = setInterval(() => {
+        try { playClickAt(nextTime); } catch (e) {}
+        nextTime += interval;
+      }, interval * 1000 - 8);
+    }
+
+    function stopScheduler() {
+      if (schedulerId) { clearInterval(schedulerId); schedulerId = null; }
+      isPlaying = false;
+    }
+
+    const times = [];
+    const bpmEl = document.getElementById('bpm');
+    const debugEl = document.getElementById('debug');
+
+    function onPointerDown(ev) {
+      const now = performance.now() / 1000;
+
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(()=>{});
+      }
+      if (!isPlaying) {
+        try { startScheduler(); } catch(e){}
+      }
+
+      times.push(now);
+
+      if (times.length >= 2) {
+        const intervals = [];
+        for (let i = 1; i < times.length; i++) intervals.push(times[i] - times[i-1]);
+        const sum = intervals.reduce((a,b)=>a+b,0);
+        const avg = sum / intervals.length;
+        const bpm = 60 / avg;
+        const shown = (bpm >= 100) ? Math.round(bpm) : Math.round(bpm * 10) / 10;
+        bpmEl.textContent = `[${shown}BPM]`;
+        bpmEl.classList.remove('pulse');
+        void bpmEl.offsetWidth;
+        bpmEl.classList.add('pulse');
+        debugEl.textContent = `측정수: ${intervals.length}회 · 평균간격: ${avg.toFixed(3)}s`;
+      } else {
+        bpmEl.classList.remove('pulse');
+        void bpmEl.offsetWidth;
+        bpmEl.classList.add('pulse');
+        debugEl.textContent = `첫 번째 탭 기록`;
+      }
+    }
+
+    document.addEventListener('pointerdown', onPointerDown);
+
+    window.addEventListener('load', ()=>{
+      try {
+        ensureAudio();
+        audioCtx.resume().then(()=>{
+          if (audioCtx.state === 'running') startScheduler();
+        }).catch(()=>{});
+      } catch(e) {}
+    });
+
+    let pressTimer = null;
+    document.addEventListener('pointerdown', (e)=>{
+      if (pressTimer) clearTimeout(pressTimer);
+      pressTimer = setTimeout(()=>{
+        times.length = 0;
+        bpmEl.textContent = `[${defaultBpm}BPM]`;
+        debugEl.textContent = '초기화됨';
+      }, 700);
+    });
+    document.addEventListener('pointerup', ()=>{ if (pressTimer) clearTimeout(pressTimer); pressTimer = null; });
+
+    document.addEventListener('keydown', (e)=>{ if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); onPointerDown(); } });
+  </script>
+</body>
+</html>
